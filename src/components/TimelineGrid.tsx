@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { ArrowDown, ArrowUp, Crown, Minus, Plus, Star, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, CalendarClock, Minus, Plus, Star, Trash2 } from 'lucide-react'
 import {
   formatClock,
   getOffsetLabel,
@@ -24,14 +24,14 @@ type TimelineGridProps = {
   onSetPrimary: (id: string) => void
   onMoveMember: (id: string, direction: -1 | 1) => void
   onRemoveMember: (id: string) => void
+  editingMemberId: string | null
+  onEditAvailability: (id: string) => void
 }
 
 const HOURS = Array.from({ length: 48 }, (_, slot) => slot)
 
 function statusStyle(status: WorkStatus): string {
-  if (status === 'Core Work') return 'status-core'
-  if (status === 'Flexible') return 'status-flexible'
-  return 'status-sleeping'
+  return `status-${status.kind}`
 }
 
 export default function TimelineGrid({
@@ -48,6 +48,8 @@ export default function TimelineGrid({
   onSetPrimary,
   onMoveMember,
   onRemoveMember,
+  editingMemberId,
+  onEditAvailability,
 }: TimelineGridProps) {
   const isDragging = useRef(false)
   const dragStart = useRef(0)
@@ -102,8 +104,7 @@ export default function TimelineGrid({
       <div className="timeline-content">
         <div className="timeline-header timeline-row">
           <div className="sticky-label timeline-label header-label">
-            <span className="eyebrow">LOCAL TIME</span>
-            <span className="text-xs text-muted">48 half-hour slots</span>
+            <span className="eyebrow">Local time</span>
           </div>
           <div className="time-track">
             {HOURS.map((slot) => (
@@ -123,10 +124,9 @@ export default function TimelineGrid({
 
         <div className="timeline-row overlap-row">
           <div className="sticky-label timeline-label overlap-label">
-            <div className="overlap-icon"><Crown size={14} /></div>
             <div>
               <div className="label-title">Best overlap</div>
-              <div className="label-subtitle">Core hours / slot</div>
+              <div className="label-subtitle">Available per slot</div>
             </div>
           </div>
           <div className="time-track overlap-track">
@@ -139,8 +139,8 @@ export default function TimelineGrid({
                   key={slot}
                   className={`overlap-cell ${best ? 'overlap-best' : ''} ${slot >= selectedStart && slot < selectedStart + durationMinutes / 30 ? 'overlap-selected' : ''}`}
                   style={{ '--overlap': members.length ? score / members.length : 0 } as React.CSSProperties}
-                  aria-label={`${formatClock(getSlotInstant(date, referenceTimezone, slot), referenceTimezone, use24Hour)}: ${score} teammates in core hours${best ? ', best overlap' : ''}`}
-                  title={`${score} of ${members.length} in core hours · click to start here`}
+                  aria-label={`${formatClock(getSlotInstant(date, referenceTimezone, slot), referenceTimezone, use24Hour)}: ${score} teammates available${best ? ', best overlap' : ''}`}
+                  title={`${score} of ${members.length} available · click to start here`}
                   onClick={() => onSelectRange(slot, durationMinutes)}
                 >
                   {score > 0 ? score : ''}
@@ -159,6 +159,16 @@ export default function TimelineGrid({
                   <div className="member-topline">
                     <span className="member-name">{member.name}</span>
                     <div className="member-actions">
+                      <button
+                        type="button"
+                        className={`icon-button schedule-control ${editingMemberId === member.id ? 'is-active' : ''}`}
+                        aria-label={`${editingMemberId === member.id ? 'Close' : 'Edit'} ${member.name}'s availability`}
+                        aria-expanded={editingMemberId === member.id}
+                        title="Edit availability"
+                        onClick={() => onEditAvailability(member.id)}
+                      >
+                        <CalendarClock size={13} />
+                      </button>
                       <button
                         type="button"
                         className={`icon-button primary-toggle ${isPrimary ? 'is-primary' : ''}`}
@@ -211,7 +221,7 @@ export default function TimelineGrid({
                 <div className="time-track member-track">
                   {HOURS.map((slot) => {
                     const instant = getSlotInstant(date, referenceTimezone, slot)
-                    const status = getWorkStatus(instant, member.timezone)
+                    const status = getWorkStatus(instant, member.timezone, member.availability)
                     const isSelected =
                       slot * 30 < selectedStart * 30 + durationMinutes &&
                       slot * 30 + 30 > selectedStart * 30
@@ -221,8 +231,8 @@ export default function TimelineGrid({
                         key={slot}
                         data-slot={slot}
                         className={`time-cell ${statusStyle(status)} ${isSelected ? 'time-cell-selected' : ''}`}
-                        aria-label={`${member.name}, ${formatClock(instant, member.timezone, use24Hour)}, ${status}`}
-                        title={`${formatClock(instant, member.timezone, use24Hour)} ${getTimezoneAbbreviation(instant, member.timezone)} · ${status}`}
+                        aria-label={`${member.name}, ${formatClock(instant, member.timezone, use24Hour)}, ${status.label}`}
+                        title={`${formatClock(instant, member.timezone, use24Hour)} ${getTimezoneAbbreviation(instant, member.timezone)} · ${status.label}`}
                         onMouseDown={(event) => {
                           event.preventDefault()
                           beginDrag(slot)

@@ -9,14 +9,21 @@ import {
   Plus,
   RotateCcw,
   Sun,
-  Users,
   X,
 } from 'lucide-react'
 import { TIMEZONES } from './data/timezones'
 import MeetingSummary from './components/MeetingSummary'
+import MemberScheduleEditor from './components/MemberScheduleEditor'
 import TimelineGrid from './components/TimelineGrid'
 import { getOffsetLabel, getOverlapCounts, getSlotInstant } from './utils/timeMath'
-import { decodeState, encodeState, type PlannerState, type TeamMember } from './utils/urlState'
+import {
+  createDefaultAvailability,
+  decodeState,
+  encodeState,
+  type PlannerState,
+  type TeamMember,
+  type WeeklyAvailability,
+} from './utils/urlState'
 
 const DURATIONS = [
   { minutes: 30, label: '30m' },
@@ -35,10 +42,10 @@ function getTodayKey(): string {
 
 function createDemoState(): PlannerState {
   const members: TeamMember[] = [
-    { id: 'alex-bucharest', name: 'Alex', city: 'Bucharest', timezone: 'Europe/Bucharest' },
-    { id: 'maya-london', name: 'Maya', city: 'London', timezone: 'Europe/London' },
-    { id: 'jordan-new-york', name: 'Jordan', city: 'New York', timezone: 'America/New_York' },
-    { id: 'sam-san-francisco', name: 'Sam', city: 'San Francisco', timezone: 'America/Los_Angeles' },
+    { id: 'alex-bucharest', name: 'Alex', city: 'Bucharest', timezone: 'Europe/Bucharest', availability: createDefaultAvailability() },
+    { id: 'maya-london', name: 'Maya', city: 'London', timezone: 'Europe/London', availability: createDefaultAvailability() },
+    { id: 'jordan-new-york', name: 'Jordan', city: 'New York', timezone: 'America/New_York', availability: createDefaultAvailability() },
+    { id: 'sam-san-francisco', name: 'Sam', city: 'San Francisco', timezone: 'America/Los_Angeles', availability: createDefaultAvailability() },
   ]
   return {
     title: 'Distributed team sync',
@@ -61,6 +68,7 @@ function App() {
   const [now, setNow] = useState(() => Date.now())
   const [newCity, setNewCity] = useState('')
   const [newName, setNewName] = useState('')
+  const [editingMemberId, setEditingMemberId] = useState<string | null>(null)
   const [toast, setToast] = useState<Toast | null>(() =>
     window.location.hash && !decodeState(window.location.hash)
       ? { message: 'This share link could not be read. The demo plan has been restored.', tone: 'error' }
@@ -76,7 +84,7 @@ function App() {
     return [primary, ...planner.members.filter((member) => member.id !== planner.primaryId)]
   }, [planner.members, planner.primaryId])
   const overlaps = useMemo(
-    () => getOverlapCounts(planner.date, referenceTimezone, planner.members.map((member) => member.timezone)),
+    () => getOverlapCounts(planner.date, referenceTimezone, planner.members),
     [planner.date, referenceTimezone, planner.members],
   )
   const chosenCity = TIMEZONES.find((option) => option.city.toLocaleLowerCase() === newCity.trim().toLocaleLowerCase())
@@ -124,15 +132,23 @@ function App() {
       notify('Choose a city from the suggestions to add its timezone.', 'error')
       return
     }
-    if (planner.members.some((member) => member.timezone === chosenCity.timezone && member.city === chosenCity.city)) {
-      notify(`${chosenCity.city} is already on this team.`, 'error')
+    const sameCityMembers = planner.members.filter((member) =>
+      member.city.trim().toLocaleLowerCase() === chosenCity.city.toLocaleLowerCase(),
+    )
+    const memberName = newName.trim()
+    if (
+      sameCityMembers.length > 0 &&
+      (!memberName ||       sameCityMembers.some((member) => member.name.trim().toLocaleLowerCase() === memberName.toLocaleLowerCase()))
+    ) {
+      notify(`Enter a unique teammate name to add another person in ${chosenCity.city}.`, 'error')
       return
     }
     const member: TeamMember = {
       id: crypto.randomUUID(),
-      name: newName.trim() || chosenCity.city,
+      name: memberName || chosenCity.city,
       city: chosenCity.city,
       timezone: chosenCity.timezone,
+      availability: createDefaultAvailability(),
     }
     updatePlanner({
       members: [...planner.members, member],
@@ -145,9 +161,18 @@ function App() {
 
   const removeMember = (id: string) => {
     const members = planner.members.filter((member) => member.id !== id)
+    if (editingMemberId === id) setEditingMemberId(null)
     updatePlanner({
       members,
       primaryId: planner.primaryId === id ? members[0]?.id ?? '' : planner.primaryId,
+    })
+  }
+
+  const updateMemberAvailability = (id: string, availability: WeeklyAvailability) => {
+    updatePlanner({
+      members: planner.members.map((member) =>
+        member.id === id ? { ...member, availability } : member,
+      ),
     })
   }
 
@@ -187,6 +212,7 @@ function App() {
 
   const addButtonDisabled = !chosenCity
   const todayKey = getTodayKey()
+  const editingMember = planner.members.find((member) => member.id === editingMemberId)
 
   return (
     <div className={`app-shell theme-${planner.theme}`}>
@@ -195,7 +221,6 @@ function App() {
           <a className="brand" href="#" aria-label="SyncGrid home">
             <span className="brand-mark"><Command size={17} strokeWidth={2.2} /></span>
             <span>sync<span>grid</span></span>
-            <span className="brand-version">BETA</span>
           </a>
           <div className="topbar-right">
             <div className="privacy-chip"><span /> 100% client-side</div>
@@ -226,12 +251,11 @@ function App() {
       <main className="page-wrap">
         <section className="page-heading">
           <div className="heading-copy">
-            <div className="page-kicker"><span className="live-dot" /> REMOTE TEAM PLANNER</div>
             <h1>Team schedule</h1>
-            <p>Compare local work hours and choose a meeting window.</p>
+            <p>Compare local schedules and choose a meeting window.</p>
           </div>
           <div className="heading-date">
-            <label htmlFor="meeting-date"><CalendarDays size={15} /> MEETING DATE</label>
+            <label htmlFor="meeting-date"><CalendarDays size={15} /> Meeting date</label>
             <div className="date-control">
               <input
                 id="meeting-date"
@@ -249,7 +273,6 @@ function App() {
         <section className="planner-panel" aria-label="Team timezone planner">
           <div className="panel-toolbar">
             <div className="panel-heading">
-              <div className="panel-icon"><Users size={16} /></div>
               <div>
                 <h2>Your team</h2>
                 <span>{planner.members.length} {planner.members.length === 1 ? 'teammate' : 'teammates'} · Reference: {primaryMember?.city ?? referenceTimezone}</span>
@@ -310,7 +333,7 @@ function App() {
                 <ChevronDown size={14} className="field-chevron" />
               </label>
               <label className="add-field name-field">
-                <span className="sr-only">Optional name</span>
+                <span className="sr-only">Teammate name</span>
                 <input
                   value={newName}
                   maxLength={60}
@@ -318,7 +341,7 @@ function App() {
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' && chosenCity) addMember()
                   }}
-                  placeholder="Name (optional)"
+                  placeholder="Name (required if city is shared)"
                 />
               </label>
               <button type="button" className="button add-button" disabled={addButtonDisabled} onClick={addMember}>
@@ -329,7 +352,7 @@ function App() {
 
           <div className="duration-toolbar">
             <div className="duration-options">
-              <span className="duration-label"><Clock3 size={14} /> MEETING LENGTH</span>
+              <span className="duration-label"><Clock3 size={14} /> Meeting length</span>
               {DURATIONS.map((option) => (
                 <button
                   type="button"
@@ -345,7 +368,8 @@ function App() {
             <div className="legend">
               <span><i className="legend-swatch core-swatch" /> Core</span>
               <span><i className="legend-swatch flexible-swatch" /> Flexible</span>
-              <span><i className="legend-swatch sleeping-swatch" /> Sleeping</span>
+              <span><i className="legend-swatch sleeping-swatch" /> Sleep</span>
+              <span><i className="legend-swatch unavailable-swatch" /> Unavailable</span>
             </div>
           </div>
 
@@ -363,11 +387,21 @@ function App() {
             onSetPrimary={(primaryId) => updatePlanner({ primaryId })}
             onMoveMember={moveMember}
             onRemoveMember={removeMember}
+            editingMemberId={editingMemberId}
+            onEditAvailability={(id) => setEditingMemberId((current) => current === id ? null : id)}
           />
+
+          {editingMember && (
+            <MemberScheduleEditor
+              member={editingMember}
+              onChange={(availability) => updateMemberAvailability(editingMember.id, availability)}
+              onClose={() => setEditingMemberId(null)}
+            />
+          )}
 
           <div className="panel-footnote">
             <span><span className="current-time-dot" /> Current time</span>
-            <span>Work hours are estimates and can be customized by each team.</span>
+            <span>Sleep and unavailable hours are set per teammate.</span>
           </div>
         </section>
 

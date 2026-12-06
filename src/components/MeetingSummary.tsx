@@ -56,7 +56,7 @@ export default function MeetingSummary({
       const datePart = localDate === endDate ? localDate : `${localDate} – ${endDate}`
       const startZone = getTimezoneAbbreviation(start, member.timezone)
       const endZone = getTimezoneAbbreviation(end, member.timezone)
-      return `${member.name} (${member.city}): ${datePart}, ${localStart}–${localEnd} ${startZone}${startZone === endZone ? '' : ` → ${endZone}`} · ${getWorkStatus(start, member.timezone)}`
+      return `${member.name} (${member.city}): ${datePart}, ${localStart}–${localEnd} ${startZone}${startZone === endZone ? '' : ` → ${endZone}`} · ${getWorkStatus(start, member.timezone, member.availability).label}`
     }),
     '',
     'Planned with SyncGrid',
@@ -66,11 +66,7 @@ export default function MeetingSummary({
     <section className="meeting-card" aria-labelledby="meeting-heading">
       <div className="meeting-card-header">
         <div className="meeting-card-title">
-          <div className="meeting-icon"><CalendarDays size={17} /></div>
-          <div>
-            <div className="eyebrow">PROPOSED MEETING</div>
-            <h2 id="meeting-heading">Time breakdown</h2>
-          </div>
+          <h2 id="meeting-heading">Time breakdown</h2>
         </div>
         <div className="duration-pill"><Clock3 size={13} /> {durationLabel(durationMinutes)}</div>
       </div>
@@ -96,15 +92,15 @@ export default function MeetingSummary({
       {members.length ? (
         <div className="local-time-list">
           <div className="local-list-heading">
-            <span><Users size={14} /> TEAM LOCAL TIMES</span>
-            <span>LOCAL STATUS</span>
+            <span><Users size={14} /> Team local times</span>
+            <span>Availability at start</span>
           </div>
           {members.map((member) => {
             const localStart = formatClock(start, member.timezone, use24Hour)
             const localEnd = formatClock(end, member.timezone, use24Hour)
             const startDate = formatDateLabel(start, member.timezone)
             const endDate = formatDateLabel(end, member.timezone)
-            const status = getWorkStatus(start, member.timezone)
+            const status = getWorkStatus(start, member.timezone, member.availability)
             const startZone = getTimezoneAbbreviation(start, member.timezone)
             const endZone = getTimezoneAbbreviation(end, member.timezone)
             return (
@@ -121,8 +117,8 @@ export default function MeetingSummary({
                 </div>
                 <div className="local-meeting-result">
                   <div className="local-clock-range">{localStart} <span>–</span> {localEnd}</div>
-                  <span className={`work-status status-badge-${status === 'Core Work' ? 'core' : status === 'Flexible' ? 'flexible' : 'sleeping'}`}>
-                    {status}
+                  <span className={`work-status status-badge-${status.kind}`}>
+                    {status.label}
                   </span>
                 </div>
               </div>
@@ -130,7 +126,7 @@ export default function MeetingSummary({
           })}
         </div>
       ) : (
-        <div className="meeting-empty">Add a teammate to see their local meeting time and work-hours status.</div>
+        <div className="meeting-empty">Add a teammate to see local meeting times and availability.</div>
       )}
 
       <div className="meeting-actions">

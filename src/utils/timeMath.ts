@@ -1,3 +1,5 @@
+import type { WeeklyAvailability } from './urlState'
+
 export type ZonedParts = {
   year: number
   month: number
@@ -7,7 +9,11 @@ export type ZonedParts = {
   second: number
 }
 
-export type WorkStatus = 'Core Work' | 'Flexible' | 'Sleeping'
+export type WorkStatus = {
+  label: string
+  kind: 'core' | 'flexible' | 'sleeping' | 'unavailable'
+  available: boolean
+}
 
 const partsFormatters = new Map<string, Intl.DateTimeFormat>()
 const offsetFormatters = new Map<string, Intl.DateTimeFormat>()
@@ -189,22 +195,61 @@ export function getSlotInstant(dateKey: string, timezone: string, slot: number):
   return instant
 }
 
-export function getWorkStatus(epochMs: number, timezone: string): WorkStatus {
-  const parts = readParts(epochMs, timezone)
-  const minute = parts.hour * 60 + parts.minute
-  if (minute >= 9 * 60 && minute < 17 * 60) return 'Core Work'
-  if ((minute >= 7 * 60 && minute < 9 * 60) || (minute >= 17 * 60 && minute < 22 * 60)) {
-    return 'Flexible'
-  }
-  return 'Sleeping'
+function isWithinRange(startMinute: number, endMinute: number, minute: number): boolean {
+  if (startMinute === endMinute) return true
+  return startMinute < endMinute
+    ? minute >= startMinute && minute < endMinute
+    : minute >= startMinute
 }
 
-export function getOverlapCounts(dateKey: string, referenceTimezone: string, timezones: string[]): number[] {
-  if (timezones.length === 0) return Array(48).fill(0)
+function spillsIntoDay(startMinute: number, endMinute: number, minute: number): boolean {
+  return endMinute <= startMinute && minute < endMinute
+}
+
+export function getWorkStatus(
+  epochMs: number,
+  timezone: string,
+  availability: WeeklyAvailability,
+): WorkStatus {
+  const parts = readParts(epochMs, timezone)
+  const weekday = new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).getUTCDay()
+  const previousWeekday = (weekday + 6) % 7
+  const today = availability[weekday]
+  const yesterday = availability[previousWeekday]
+  const minute = parts.hour * 60 + parts.minute
+
+  const unavailable = today.unavailable.find((block) =>
+    isWithinRange(block.startMinute, block.endMinute, minute),
+  ) ?? yesterday.unavailable.find((block) =>
+    spillsIntoDay(block.startMinute, block.endMinute, minute),
+  )
+  if (unavailable) {
+    return { label: unavailable.label.trim() || 'Unavailable', kind: 'unavailable', available: false }
+  }
+
+  if (
+    isWithinRange(today.sleepStart, today.sleepEnd, minute) ||
+    spillsIntoDay(yesterday.sleepStart, yesterday.sleepEnd, minute)
+  ) {
+    return { label: 'Sleeping', kind: 'sleeping', available: false }
+  }
+
+  if (minute >= 9 * 60 && minute < 17 * 60) {
+    return { label: 'Core Work', kind: 'core', available: true }
+  }
+  return { label: 'Flexible', kind: 'flexible', available: true }
+}
+
+export function getOverlapCounts(
+  dateKey: string,
+  referenceTimezone: string,
+  members: Array<{ timezone: string; availability: WeeklyAvailability }>,
+): number[] {
+  if (members.length === 0) return Array(48).fill(0)
   return Array.from({ length: 48 }, (_, slot) => {
     const instant = getSlotInstant(dateKey, referenceTimezone, slot)
-    return timezones.reduce(
-      (count, timezone) => count + (getWorkStatus(instant, timezone) === 'Core Work' ? 1 : 0),
+    return members.reduce(
+      (count, member) => count + (getWorkStatus(instant, member.timezone, member.availability).available ? 1 : 0),
       0,
     )
   })

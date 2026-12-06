@@ -5,7 +5,23 @@ export type TeamMember = {
   name: string
   city: string
   timezone: string
+  availability: WeeklyAvailability
 }
+
+export type UnavailableBlock = {
+  id: string
+  startMinute: number
+  endMinute: number
+  label: string
+}
+
+export type DayAvailability = {
+  sleepStart: number
+  sleepEnd: number
+  unavailable: UnavailableBlock[]
+}
+
+export type WeeklyAvailability = DayAvailability[]
 
 export type PlannerState = {
   title: string
@@ -19,6 +35,66 @@ export type PlannerState = {
 }
 
 const VALID_DURATIONS = new Set([30, 45, 60, 90, 120])
+
+export function createDefaultAvailability(): WeeklyAvailability {
+  return Array.from({ length: 7 }, () => ({
+    sleepStart: 22 * 60,
+    sleepEnd: 7 * 60,
+    unavailable: [],
+  }))
+}
+
+function isMinute(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < 1440
+}
+
+function validateAvailability(value: unknown): WeeklyAvailability | null {
+  if (!Array.isArray(value) || value.length !== 7) return null
+  const days: WeeklyAvailability = []
+  for (const day of value) {
+    if (
+      !day ||
+      typeof day !== 'object' ||
+      !isMinute(day.sleepStart) ||
+      !isMinute(day.sleepEnd) ||
+      !Array.isArray(day.unavailable) ||
+      day.unavailable.length > 12
+    ) {
+      return null
+    }
+
+    const unavailable: UnavailableBlock[] = []
+    const blockIds = new Set<string>()
+    for (const block of day.unavailable) {
+      if (
+        !block ||
+        typeof block !== 'object' ||
+        typeof block.id !== 'string' ||
+        !block.id ||
+        !isMinute(block.startMinute) ||
+        !isMinute(block.endMinute) ||
+        typeof block.label !== 'string' ||
+        block.label.length > 40 ||
+        blockIds.has(block.id)
+      ) {
+        return null
+      }
+      blockIds.add(block.id)
+      unavailable.push({
+        id: block.id,
+        startMinute: block.startMinute,
+        endMinute: block.endMinute,
+        label: block.label.trim() || 'Unavailable',
+      })
+    }
+    days.push({
+      sleepStart: day.sleepStart,
+      sleepEnd: day.sleepEnd,
+      unavailable,
+    })
+  }
+  return days
+}
 
 function isDateKey(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
@@ -51,12 +127,16 @@ function validateState(value: unknown): PlannerState | null {
   for (const member of candidate.members) {
     if (!member || typeof member !== 'object') return null
     const row = member as Record<string, unknown>
+    const availability = row.availability === undefined
+      ? createDefaultAvailability()
+      : validateAvailability(row.availability)
     if (
       typeof row.id !== 'string' ||
       typeof row.name !== 'string' ||
       typeof row.city !== 'string' ||
       typeof row.timezone !== 'string' ||
-      !isValidTimezone(row.timezone)
+      !isValidTimezone(row.timezone) ||
+      !availability
     ) {
       return null
     }
@@ -65,6 +145,7 @@ function validateState(value: unknown): PlannerState | null {
       name: row.name.slice(0, 60),
       city: row.city.slice(0, 60),
       timezone: row.timezone,
+      availability,
     })
   }
   if (members.length > 100 || new Set(members.map((member) => member.id)).size !== members.length) return null
